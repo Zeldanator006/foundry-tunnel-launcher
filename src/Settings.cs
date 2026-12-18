@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace FoundryTunnelLauncher;
 
-/// <summary>User settings, stored in %LOCALAPPDATA%\FoundryTunnelLauncher\settings.json.</summary>
+/// <summary>User settings, stored in %LOCALAPPDATA%\TavernDoor\settings.json.</summary>
 public sealed class Settings
 {
     /// <summary>Path to "Foundry Virtual Tabletop.exe", or to resources\app\main.js / main.mjs (run with Node).</summary>
@@ -23,7 +23,7 @@ public sealed class Settings
         {
             var dir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "FoundryTunnelLauncher");
+                "TavernDoor");
             Directory.CreateDirectory(dir);
             return dir;
         }

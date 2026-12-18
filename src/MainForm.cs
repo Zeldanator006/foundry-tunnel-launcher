@@ -32,7 +32,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "Foundry Tunnel Launcher";
+        Text = "Tavern Door: open your Foundry table to your players";
         Font = new Font("Segoe UI", 9.75f);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(640, 720);

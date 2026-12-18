@@ -1,4 +1,6 @@
-# Foundry Tunnel Launcher
+# Tavern Door
+
+*Open the tavern door and let your party in.*
 
 A tiny Windows app for hosting [Foundry Virtual Tabletop](https://foundryvtt.com) for your players
 **without port forwarding**. Press **Start**: it launches Foundry, opens a free
@@ -15,21 +17,21 @@ It's meant as a simple replacement for Porthole-style "one click and share the l
 
 ## Download
 
-Grab `FoundryTunnelLauncher.exe` from the [Releases](../../releases) page. It's a single
+Grab `TavernDoor.exe` from the [Releases](../../releases) page. It's a single
 self-contained file, so you don't need to install anything. Windows SmartScreen may warn because the
 file isn't code-signed: click **More info → Run anyway**.
 
 ## Use it
 
 1. Install Foundry VTT normally and make sure it works on your own PC first.
-2. Run `FoundryTunnelLauncher.exe`. It finds Foundry in the default install location. If it can't,
+2. Run `TavernDoor.exe`. It finds Foundry in the default install location. If it can't,
    click **Browse…** and pick `Foundry Virtual Tabletop.exe`.
 3. Pick a world from the **World** list (your worlds are read from Foundry's data folder), or:
    - **Normal start-up** opens Foundry's usual Setup screen, where you choose the world yourself.
    - **New world...** starts Foundry on its Setup screen so you can create a world there
      (Game Worlds → Create World), then launch it.
 4. Click **Start** (or double-click a world). The first time, it downloads `cloudflared.exe` (about 60 MB) from Cloudflare's
-   official GitHub releases into `%LOCALAPPDATA%\FoundryTunnelLauncher\`.
+   official GitHub releases into `%LOCALAPPDATA%\TavernDoor\`.
 5. When it says **You're live!**, the link is already on your clipboard. Paste it to your players.
    A brand-new link can take up to ~30 seconds before it loads for everyone.
 
@@ -65,7 +67,7 @@ Needs the .NET 8 SDK.
 
 ```powershell
 dotnet publish src -c Release -o publish
-# -> publish\FoundryTunnelLauncher.exe
+# -> publish\TavernDoor.exe
 ```
 
 GitHub Actions builds the exe for each push. Pushing a tag like `v1.0.0` publishes a release with the exe attached.

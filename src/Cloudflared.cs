@@ -39,7 +39,7 @@ public sealed class Cloudflared : IDisposable
         var tmp = ExePath + ".download";
         using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
         {
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("FoundryTunnelLauncher/1.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("TavernDoor/1.0");
             using var resp = await http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
             resp.EnsureSuccessStatusCode();
             await using var src = await resp.Content.ReadAsStreamAsync(ct);
