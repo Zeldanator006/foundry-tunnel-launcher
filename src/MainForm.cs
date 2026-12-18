@@ -356,6 +356,16 @@ public sealed class MainForm : Form
                         $"Foundry didn't start listening on port {port} within 3 minutes. " +
                         "Check that the port here matches Foundry's Configuration tab.");
                 AppendLog($"Foundry is up on port {port}.");
+
+                if (worldId != null)
+                {
+                    SetStatus("Opening your world...");
+                    if (await FoundryServer.WaitForWorldAsync(port, worldId, TimeSpan.FromSeconds(90), ct))
+                        AppendLog($"World \"{worldId}\" is running.");
+                    else
+                        AppendLog($"Foundry didn't report world \"{worldId}\" as running. " +
+                                  "Check Foundry's window; you may need to launch the world there.");
+                }
             }
 
             // 2. Safety check: without an Administrator Password, the public link opens Foundry's

@@ -29,6 +29,40 @@ public sealed class FoundryServer : IDisposable
         }
     }
 
+    /// <summary>
+    /// Waits until Foundry's /api/status reports the given world as running.
+    /// Returns false on timeout (e.g. the world id isn't valid), so the caller can warn and carry on.
+    /// </summary>
+    public static async Task<bool> WaitForWorldAsync(int port, string worldId, TimeSpan timeout, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var json = await http.GetStringAsync($"http://127.0.0.1:{port}/api/status", ct);
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var r = doc.RootElement;
+                if (r.TryGetProperty("active", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.True &&
+                    r.TryGetProperty("world", out var w) && w.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    w.GetString() == worldId)
+                    return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Not ready yet.
+            }
+            await Task.Delay(1000, ct);
+        }
+        return false;
+    }
+
     public static async Task<bool> WaitForPortAsync(int port, TimeSpan timeout, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + timeout;
