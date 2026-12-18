@@ -1,0 +1,389 @@
+using System.Diagnostics;
+
+namespace FoundryTunnelLauncher;
+
+public sealed class MainForm : Form
+{
+    private enum State { Idle, Starting, Running, Stopping }
+
+    private readonly Settings _settings = Settings.Load();
+    private State _state = State.Idle;
+    private CancellationTokenSource? _cts;
+    private FoundryServer? _foundry;
+    private Cloudflared? _tunnel;
+    private string? _url;
+
+    // Controls
+    private readonly Button _startButton = new();
+    private readonly Label _status = new();
+    private readonly TextBox _link = new();
+    private readonly Button _copyButton = new();
+    private readonly Button _openButton = new();
+    private readonly TextBox _foundryPath = new();
+    private readonly TextBox _dataPath = new();
+    private readonly NumericUpDown _port = new();
+    private readonly TextBox _log = new();
+    private readonly GroupBox _settingsBox = new();
+
+    public MainForm()
+    {
+        Text = "Foundry Tunnel Launcher";
+        Font = new Font("Segoe UI", 9.75f);
+        StartPosition = FormStartPosition.CenterScreen;
+        MinimumSize = new Size(620, 560);
+        Size = new Size(680, 640);
+        BuildLayout();
+        LoadSettingsIntoUi();
+        SetState(State.Idle, "Click Start to launch Foundry and get a link for your players.");
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    private void BuildLayout()
+    {
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(16),
+            ColumnCount = 1,
+            RowCount = 6,
+        };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // start button
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // status
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // link row
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // settings
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // log label
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // log
+        Controls.Add(root);
+
+        _startButton.Text = "Start";
+        _startButton.Font = new Font(Font.FontFamily, 16f, FontStyle.Bold);
+        _startButton.Height = 64;
+        _startButton.Dock = DockStyle.Top;
+        _startButton.Margin = new Padding(0, 0, 0, 12);
+        _startButton.Click += async (_, _) => await OnStartStopClicked();
+        root.Controls.Add(_startButton);
+
+        _status.AutoSize = true;
+        _status.MaximumSize = new Size(600, 0);
+        _status.Margin = new Padding(0, 0, 0, 8);
+        _status.Font = new Font(Font.FontFamily, 10.5f);
+        root.Controls.Add(_status);
+
+        var linkRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Margin = new Padding(0, 0, 0, 12) };
+        linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _link.ReadOnly = true;
+        _link.Dock = DockStyle.Fill;
+        _link.Font = new Font("Consolas", 12f);
+        _link.PlaceholderText = "Your players' link will appear here";
+        _copyButton.Text = "Copy link";
+        _copyButton.AutoSize = true;
+        _copyButton.Click += (_, _) => CopyLink();
+        _openButton.Text = "Open";
+        _openButton.AutoSize = true;
+        _openButton.Click += (_, _) => { if (_url != null) OpenInBrowser(_url); };
+        linkRow.Controls.Add(_link, 0, 0);
+        linkRow.Controls.Add(_copyButton, 1, 0);
+        linkRow.Controls.Add(_openButton, 2, 0);
+        root.Controls.Add(linkRow);
+
+        _settingsBox.Text = "Settings";
+        _settingsBox.Dock = DockStyle.Top;
+        _settingsBox.AutoSize = true;
+        _settingsBox.Padding = new Padding(8);
+        _settingsBox.Margin = new Padding(0, 0, 0, 8);
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        _foundryPath.Dock = DockStyle.Fill;
+        _foundryPath.PlaceholderText = @"...\Foundry Virtual Tabletop.exe";
+        var browseFoundry = new Button { Text = "Browse...", AutoSize = true };
+        browseFoundry.Click += (_, _) => BrowseFoundry();
+        AddRow(grid, "Foundry app:", _foundryPath, browseFoundry);
+
+        _dataPath.Dock = DockStyle.Fill;
+        _dataPath.PlaceholderText = "(optional, only used with main.js; blank = Foundry's default)";
+        var browseData = new Button { Text = "Browse...", AutoSize = true };
+        browseData.Click += (_, _) => BrowseData();
+        AddRow(grid, "Data folder:", _dataPath, browseData);
+
+        _port.Minimum = 1;
+        _port.Maximum = 65535;
+        _port.Width = 100;
+        var portHint = new Label
+        {
+            Text = "Must match the port in Foundry's Configuration (default 30000).",
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Anchor = AnchorStyles.Left,
+        };
+        var portRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        portRow.Controls.Add(_port);
+        portRow.Controls.Add(portHint);
+        AddRow(grid, "Port:", portRow, null);
+
+        _settingsBox.Controls.Add(grid);
+        root.Controls.Add(_settingsBox);
+
+        root.Controls.Add(new Label { Text = "Log", AutoSize = true, ForeColor = SystemColors.GrayText });
+
+        _log.Multiline = true;
+        _log.ReadOnly = true;
+        _log.ScrollBars = ScrollBars.Vertical;
+        _log.Dock = DockStyle.Fill;
+        _log.Font = new Font("Consolas", 8.5f);
+        _log.BackColor = SystemColors.Window;
+        root.Controls.Add(_log);
+    }
+
+    private static void AddRow(TableLayoutPanel grid, string label, Control field, Control? button)
+    {
+        var row = grid.RowCount++;
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
+        grid.Controls.Add(field, 1, row);
+        if (button != null) grid.Controls.Add(button, 2, row);
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    private void LoadSettingsIntoUi()
+    {
+        _foundryPath.Text = _settings.FoundryPath;
+        _dataPath.Text = _settings.DataPath;
+        _port.Value = Math.Clamp(_settings.Port, 1, 65535);
+    }
+
+    private void SaveSettingsFromUi()
+    {
+        _settings.FoundryPath = _foundryPath.Text.Trim().Trim('"');
+        _settings.DataPath = _dataPath.Text.Trim().Trim('"');
+        _settings.Port = (int)_port.Value;
+        _settings.Save();
+    }
+
+    private void BrowseFoundry()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "Pick Foundry Virtual Tabletop.exe (or resources\\app\\main.js for Node)",
+            Filter = "Foundry app (*.exe)|*.exe|Foundry Node server (main.js, main.mjs)|*.js;*.mjs|All files|*.*",
+        };
+        if (File.Exists(_foundryPath.Text)) dlg.InitialDirectory = Path.GetDirectoryName(_foundryPath.Text);
+        if (dlg.ShowDialog(this) == DialogResult.OK) _foundryPath.Text = dlg.FileName;
+    }
+
+    private void BrowseData()
+    {
+        using var dlg = new FolderBrowserDialog { Description = "Pick your Foundry user data folder" };
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            _dataPath.Text = dlg.SelectedPath;
+            var port = FoundryLocator.ReadConfiguredPort(dlg.SelectedPath);
+            if (port != null) _port.Value = port.Value;
+        }
+    }
+
+    // ---------------------------------------------------------------- start / stop
+
+    private async Task OnStartStopClicked()
+    {
+        if (_state == State.Idle) await StartAsync();
+        else if (_state is State.Starting or State.Running) StopAll("Stopped. Your players' link no longer works.");
+    }
+
+    private async Task StartAsync()
+    {
+        SaveSettingsFromUi();
+        _url = null;
+        _link.Text = "";
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        SetState(State.Starting, "Starting...");
+
+        try
+        {
+            var port = _settings.Port;
+            var isExe = Path.GetExtension(_settings.FoundryPath).Equals(".exe", StringComparison.OrdinalIgnoreCase);
+
+            // The desktop app ignores our port setting and uses its own options.json.
+            if (isExe && FoundryLocator.ReadConfiguredPort(_settings.DataPath) is int configured && configured != port)
+            {
+                AppendLog($"Foundry's own configuration says port {configured}; using that instead of {port}.");
+                port = configured;
+                _port.Value = port;
+                SaveSettingsFromUi();
+            }
+
+            // 1. Foundry
+            if (await FoundryServer.IsListeningAsync(port))
+            {
+                AppendLog($"Something is already running on port {port}. Assuming it's Foundry and using it.");
+            }
+            else
+            {
+                SetStatus("Starting Foundry VTT...");
+                _foundry = new FoundryServer();
+                _foundry.Log += line => Ui(() => AppendLog("[foundry] " + line));
+                _foundry.Exited += code => Ui(() =>
+                {
+                    if (_state is State.Starting or State.Running)
+                        StopAll($"Foundry closed (exit code {code}), so hosting stopped. Click Start to host again.");
+                });
+                _foundry.Start(_settings);
+                AppendLog("Launched " + _settings.FoundryPath);
+
+                SetStatus($"Waiting for Foundry to start on port {port}...");
+                if (!await FoundryServer.WaitForPortAsync(port, TimeSpan.FromMinutes(3), ct))
+                    throw new InvalidOperationException(
+                        $"Foundry didn't start listening on port {port} within 3 minutes. " +
+                        "Check that the port here matches Foundry's Configuration tab.");
+                AppendLog($"Foundry is up on port {port}.");
+            }
+
+            // 2. cloudflared
+            SetStatus("Getting the tunnel ready...");
+            await Cloudflared.EnsureDownloadedAsync(line => Ui(() => AppendLog(line)), ct);
+
+            // 3. Tunnel
+            SetStatus("Opening the tunnel...");
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _tunnel = new Cloudflared();
+            _tunnel.Log += line => Ui(() => AppendLog("[tunnel] " + line));
+            _tunnel.UrlAssigned += url => Ui(() =>
+            {
+                _url = url;
+                _link.Text = url;
+                UpdateButtons();
+            });
+            _tunnel.Connected += () => connected.TrySetResult();
+            _tunnel.Exited += code => Ui(() =>
+            {
+                connected.TrySetException(new InvalidOperationException($"The tunnel exited (code {code}). See the log for details."));
+                if (_state == State.Running)
+                    StopAll($"The tunnel stopped unexpectedly (code {code}). Click Start to get a new link.");
+            });
+            _tunnel.Start(port);
+
+            var finished = await Task.WhenAny(connected.Task, Task.Delay(TimeSpan.FromSeconds(90), ct));
+            if (finished != connected.Task)
+                throw new InvalidOperationException("The tunnel didn't connect within 90 seconds. Check your internet connection and the log.");
+            await connected.Task; // surfaces an early exit as an exception
+            if (_url == null)
+                throw new InvalidOperationException("The tunnel connected but didn't report a link. See the log.");
+
+            SetState(State.Running,
+                "You're live! Send this link to your players. It works until you click Stop or close this window. " +
+                "(If it doesn't load right away, wait ~30 seconds for it to spread.)");
+            AppendLog("Tip: anyone with this link can reach Foundry. Make sure Foundry has an Administrator Password " +
+                      "(Setup > Configuration) and your players' user accounts have passwords.");
+            CopyLink();
+        }
+        catch (OperationCanceledException)
+        {
+            // User clicked Stop while starting.
+        }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested) return; // already stopped by the user
+            AppendLog("ERROR: " + ex.Message);
+            StopAll("Couldn't start: " + ex.Message);
+        }
+    }
+
+    private void StopAll(string message)
+    {
+        if (_state == State.Stopping) return;
+        SetState(State.Stopping, "Stopping...");
+        _cts?.Cancel();
+
+        _tunnel?.Stop();
+        _tunnel = null;
+
+        if (_foundry?.LaunchedByUs == true) AppendLog("Closing Foundry...");
+        _foundry?.Stop();
+        _foundry = null;
+
+        _url = null;
+        _link.Text = "";
+        SetState(State.Idle, message);
+        AppendLog(message);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_state is State.Starting or State.Running)
+        {
+            var answer = MessageBox.Show(this,
+                "Players are disconnected when you close this window, and Foundry closes too if this app opened it.\n\nStop hosting and exit?",
+                "Stop hosting?", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes) { e.Cancel = true; return; }
+        }
+        _cts?.Cancel();
+        _tunnel?.Stop();
+        _foundry?.Stop();
+        base.OnFormClosing(e);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private void SetState(State state, string status)
+    {
+        _state = state;
+        SetStatus(status);
+        UpdateButtons();
+    }
+
+    private void UpdateButtons()
+    {
+        _startButton.Text = _state switch
+        {
+            State.Idle => "Start",
+            State.Starting => "Starting...  (click to cancel)",
+            State.Running => "Stop",
+            _ => "Stopping...",
+        };
+        _startButton.Enabled = _state != State.Stopping;
+        _settingsBox.Enabled = _state == State.Idle;
+        _copyButton.Enabled = _openButton.Enabled = _url != null;
+    }
+
+    private void SetStatus(string text) => _status.Text = text;
+
+    private void AppendLog(string line)
+    {
+        if (_log.TextLength > 200_000) _log.Text = _log.Text[^100_000..];
+        _log.AppendText($"{DateTime.Now:HH:mm:ss}  {line}{Environment.NewLine}");
+    }
+
+    private void CopyLink()
+    {
+        if (_url == null) return;
+        try
+        {
+            Clipboard.SetText(_url);
+            AppendLog("Link copied to clipboard: " + _url);
+        }
+        catch
+        {
+            // Clipboard can be briefly locked by another app; the link is still in the box.
+        }
+    }
+
+    private static void OpenInBrowser(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { /* no default browser */ }
+    }
+
+    private void Ui(Action action)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) BeginInvoke(action);
+        else action();
+    }
+}
