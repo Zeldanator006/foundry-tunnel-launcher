@@ -35,8 +35,10 @@ public sealed class MainForm : Form
         Text = "Tavern Door: open your Foundry table to your players";
         Font = new Font("Segoe UI", 9.75f);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(640, 720);
-        Size = new Size(720, 820);
+        // Sizes below are at 100% display scaling; LogicalToDeviceUnits scales them for 125%/150%/etc.
+        MinimumSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(720));
+        Size = new Size(LogicalToDeviceUnits(720), LogicalToDeviceUnits(820));
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { /* default icon */ }
         BuildLayout();
         LoadSettingsIntoUi();
         RefreshWorlds();
@@ -54,6 +56,10 @@ public sealed class MainForm : Form
             ColumnCount = 1,
             RowCount = 7,
         };
+        // One column that is exactly as wide as the window, so nothing runs off the right edge.
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.Resize += (_, _) =>
+            _status.MaximumSize = new Size(Math.Max(100, root.ClientSize.Width - root.Padding.Horizontal), 0);
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // world picker
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // start button
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // status
@@ -67,14 +73,14 @@ public sealed class MainForm : Form
 
         _startButton.Text = "Start";
         _startButton.Font = new Font(Font.FontFamily, 16f, FontStyle.Bold);
-        _startButton.Height = 64;
+        _startButton.Height = LogicalToDeviceUnits(64);
         _startButton.Dock = DockStyle.Top;
         _startButton.Margin = new Padding(0, 0, 0, 12);
         _startButton.Click += async (_, _) => await OnStartStopClicked();
         root.Controls.Add(_startButton);
 
         _status.AutoSize = true;
-        _status.MaximumSize = new Size(600, 0);
+        _status.MaximumSize = new Size(LogicalToDeviceUnits(600), 0);
         _status.Margin = new Padding(0, 0, 0, 8);
         _status.Font = new Font(Font.FontFamily, 10.5f);
         root.Controls.Add(_status);
@@ -122,10 +128,10 @@ public sealed class MainForm : Form
 
         _port.Minimum = 1;
         _port.Maximum = 65535;
-        _port.Width = 100;
+        _port.Width = LogicalToDeviceUnits(90);
         var portHint = new Label
         {
-            Text = "Must match the port in Foundry's Configuration (default 30000).",
+            Text = "Same as in Foundry's Configuration (default 30000).",
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
             Anchor = AnchorStyles.Left,
@@ -153,7 +159,7 @@ public sealed class MainForm : Form
     {
         _worldBox.Text = "World";
         _worldBox.Dock = DockStyle.Top;
-        _worldBox.Height = 230;
+        _worldBox.Height = LogicalToDeviceUnits(230);
         _worldBox.Padding = new Padding(8);
         _worldBox.Margin = new Padding(0, 0, 0, 12);
 
@@ -167,9 +173,10 @@ public sealed class MainForm : Form
         _worlds.HideSelection = false;
         _worlds.HeaderStyle = ColumnHeaderStyle.Nonclickable;
         _worlds.Dock = DockStyle.Fill;
-        _worlds.Columns.Add("World", 260);
-        _worlds.Columns.Add("Game system", 200);
-        _worlds.Columns.Add("Last played", 140);
+        _worlds.Columns.Add("World");
+        _worlds.Columns.Add("Game system");
+        _worlds.Columns.Add("Last played");
+        _worlds.Resize += (_, _) => FitWorldColumns();
         _worlds.ItemActivate += async (_, _) => { if (_state == State.Idle) await StartAsync(); };
         layout.Controls.Add(_worlds, 0, 0);
 
@@ -195,6 +202,19 @@ public sealed class MainForm : Form
         root.Controls.Add(_worldBox);
     }
 
+    /// <summary>Splits the list's width between its columns so none of them is cut off or scrolls.</summary>
+    private void FitWorldColumns()
+    {
+        var w = _worlds.ClientSize.Width;
+        if (w <= 0) return;
+        var played = Math.Min(w / 3, Math.Max(LogicalToDeviceUnits(150),
+            TextRenderer.MeasureText(DateTime.Now.ToString("g"), _worlds.Font).Width + LogicalToDeviceUnits(16)));
+        var system = (w - played) * 2 / 5;
+        _worlds.Columns[2].Width = played;
+        _worlds.Columns[1].Width = system;
+        _worlds.Columns[0].Width = w - played - system;
+    }
+
     /// <summary>Reloads the world list from Foundry's data folder, keeping the selection.</summary>
     private void RefreshWorlds()
     {
@@ -213,6 +233,7 @@ public sealed class MainForm : Form
             _worlds.Items.Add(new ListViewItem(new[] { w.Title, w.System, played }) { Tag = w.Id });
         }
         _worlds.EndUpdate();
+        FitWorldColumns();
 
         var select = _worlds.Items.Cast<ListViewItem>().FirstOrDefault(i => (string)i.Tag! == (keep ?? "")) ?? normal;
         select.Selected = true;
