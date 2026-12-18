@@ -246,10 +246,13 @@ public sealed class MainForm : Form
             }
 
             // 2. cloudflared
+            ct.ThrowIfCancellationRequested();
             SetStatus("Getting the tunnel ready...");
             await Cloudflared.EnsureDownloadedAsync(line => Ui(() => AppendLog(line)), ct);
 
-            // 3. Tunnel
+            // 3. Tunnel. Re-check: some steps above return without awaiting the token, and a
+            // Stop clicked in that window must not leave an orphaned cloudflared running.
+            ct.ThrowIfCancellationRequested();
             SetStatus("Opening the tunnel...");
             var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _tunnel = new Cloudflared();
