@@ -36,8 +36,10 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", 9.75f);
         StartPosition = FormStartPosition.CenterScreen;
         // Sizes below are at 100% display scaling; LogicalToDeviceUnits scales them for 125%/150%/etc.
-        MinimumSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(720));
-        Size = new Size(LogicalToDeviceUnits(720), LogicalToDeviceUnits(820));
+        // Never open taller or wider than the screen (minus the taskbar).
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        MinimumSize = new Size(Math.Min(LogicalToDeviceUnits(600), work.Width), Math.Min(LogicalToDeviceUnits(560), work.Height));
+        Size = new Size(Math.Min(LogicalToDeviceUnits(720), work.Width), Math.Min(LogicalToDeviceUnits(780), work.Height));
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { /* default icon */ }
         BuildLayout();
         LoadSettingsIntoUi();
@@ -159,7 +161,7 @@ public sealed class MainForm : Form
     {
         _worldBox.Text = "World";
         _worldBox.Dock = DockStyle.Top;
-        _worldBox.Height = LogicalToDeviceUnits(230);
+        _worldBox.Height = LogicalToDeviceUnits(200);
         _worldBox.Padding = new Padding(8);
         _worldBox.Margin = new Padding(0, 0, 0, 12);
 
@@ -209,7 +211,7 @@ public sealed class MainForm : Form
         if (w <= 0) return;
         var played = Math.Min(w / 3, Math.Max(LogicalToDeviceUnits(150),
             TextRenderer.MeasureText(DateTime.Now.ToString("g"), _worlds.Font).Width + LogicalToDeviceUnits(16)));
-        var system = (w - played) * 2 / 5;
+        var system = (w - played) * 11 / 20;
         _worlds.Columns[2].Width = played;
         _worlds.Columns[1].Width = system;
         _worlds.Columns[0].Width = w - played - system;
