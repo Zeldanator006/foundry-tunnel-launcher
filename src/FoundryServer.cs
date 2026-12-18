@@ -45,12 +45,16 @@ public sealed class FoundryServer : IDisposable
     /// Launches Foundry. Accepts either the desktop app (.exe) or the Node entry point
     /// (resources\app\main.js / main.mjs), which is run with "node" from PATH.
     /// </summary>
-    public void Start(Settings settings)
+    /// <param name="worldId">World to open straight away (Foundry's --world flag), or null for the normal Setup screen.</param>
+    public void Start(Settings settings, string? worldId = null)
     {
         var path = settings.FoundryPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             throw new InvalidOperationException(
                 "Foundry VTT wasn't found. Click \"Settings\" and pick \"Foundry Virtual Tabletop.exe\".");
+
+        // Foundry only understands the "--name=value" form.
+        var worldArg = string.IsNullOrWhiteSpace(worldId) ? "" : $" \"--world={worldId}\"";
 
         ProcessStartInfo psi;
         var ext = Path.GetExtension(path).ToLowerInvariant();
@@ -61,6 +65,7 @@ public sealed class FoundryServer : IDisposable
             var args = $"\"{path}\" --port={settings.Port}";
             if (!string.IsNullOrWhiteSpace(settings.DataPath))
                 args += $" --dataPath=\"{settings.DataPath.TrimEnd('\\')}\"";
+            args += worldArg;
 
             psi = new ProcessStartInfo("node", args)
             {
@@ -74,7 +79,7 @@ public sealed class FoundryServer : IDisposable
         else
         {
             // Desktop app: it opens its own window and reads the port from its options.json.
-            psi = new ProcessStartInfo(path)
+            psi = new ProcessStartInfo(path, worldArg.Trim())
             {
                 UseShellExecute = false,
                 WorkingDirectory = Path.GetDirectoryName(path)!,

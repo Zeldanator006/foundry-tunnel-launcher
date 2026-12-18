@@ -12,6 +12,8 @@ public sealed class MainForm : Form
     private FoundryServer? _foundry;
     private Cloudflared? _tunnel;
     private string? _url;
+    private string? _launchedWorld;     // world we passed to Foundry with --world
+    private string? _previousDefault;   // Foundry's own default world before that
 
     // Controls
     private readonly Button _startButton = new();
@@ -24,16 +26,20 @@ public sealed class MainForm : Form
     private readonly NumericUpDown _port = new();
     private readonly TextBox _log = new();
     private readonly GroupBox _settingsBox = new();
+    private readonly GroupBox _worldBox = new();
+    private readonly ListView _worlds = new();
+    private bool _newWorldMode;
 
     public MainForm()
     {
         Text = "Foundry Tunnel Launcher";
         Font = new Font("Segoe UI", 9.75f);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(620, 560);
-        Size = new Size(680, 640);
+        MinimumSize = new Size(640, 720);
+        Size = new Size(720, 820);
         BuildLayout();
         LoadSettingsIntoUi();
+        RefreshWorlds();
         SetState(State.Idle, "Click Start to launch Foundry and get a link for your players.");
     }
 
@@ -46,8 +52,9 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(16),
             ColumnCount = 1,
-            RowCount = 6,
+            RowCount = 7,
         };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // world picker
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // start button
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // status
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // link row
@@ -55,6 +62,8 @@ public sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // log label
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // log
         Controls.Add(root);
+
+        BuildWorldPicker(root);
 
         _startButton.Text = "Start";
         _startButton.Font = new Font(Font.FontFamily, 16f, FontStyle.Bold);
@@ -106,7 +115,7 @@ public sealed class MainForm : Form
         AddRow(grid, "Foundry app:", _foundryPath, browseFoundry);
 
         _dataPath.Dock = DockStyle.Fill;
-        _dataPath.PlaceholderText = "(optional, only used with main.js; blank = Foundry's default)";
+        _dataPath.PlaceholderText = "(optional; blank = Foundry's default user data folder)";
         var browseData = new Button { Text = "Browse...", AutoSize = true };
         browseData.Click += (_, _) => BrowseData();
         AddRow(grid, "Data folder:", _dataPath, browseData);
@@ -140,6 +149,93 @@ public sealed class MainForm : Form
         root.Controls.Add(_log);
     }
 
+    private void BuildWorldPicker(TableLayoutPanel root)
+    {
+        _worldBox.Text = "World";
+        _worldBox.Dock = DockStyle.Top;
+        _worldBox.Height = 230;
+        _worldBox.Padding = new Padding(8);
+        _worldBox.Margin = new Padding(0, 0, 0, 12);
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        _worlds.View = View.Details;
+        _worlds.FullRowSelect = true;
+        _worlds.MultiSelect = false;
+        _worlds.HideSelection = false;
+        _worlds.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        _worlds.Dock = DockStyle.Fill;
+        _worlds.Columns.Add("World", 260);
+        _worlds.Columns.Add("Game system", 200);
+        _worlds.Columns.Add("Last played", 140);
+        _worlds.ItemActivate += async (_, _) => { if (_state == State.Idle) await StartAsync(); };
+        layout.Controls.Add(_worlds, 0, 0);
+
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+        var newWorld = new Button { Text = "New world...", AutoSize = true };
+        newWorld.Click += async (_, _) => await StartNewWorldAsync();
+        var refresh = new Button { Text = "Refresh list", AutoSize = true };
+        refresh.Click += (_, _) => RefreshWorlds();
+        var hint = new Label
+        {
+            Text = "Pick a world and click Start, or double-click it.",
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(8, 8, 0, 0),
+        };
+        buttons.Controls.Add(newWorld);
+        buttons.Controls.Add(refresh);
+        buttons.Controls.Add(hint);
+        layout.Controls.Add(buttons, 0, 1);
+
+        _worldBox.Controls.Add(layout);
+        root.Controls.Add(_worldBox);
+    }
+
+    /// <summary>Reloads the world list from Foundry's data folder, keeping the selection.</summary>
+    private void RefreshWorlds()
+    {
+        var keep = SelectedWorldId() ?? (_worlds.Items.Count == 0 ? _settings.LastWorld : "");
+        _worlds.BeginUpdate();
+        _worlds.Items.Clear();
+
+        var normal = new ListViewItem(new[] { "Normal start-up", "Choose or create a world in Foundry", "" }) { Tag = "" };
+        normal.Font = new Font(_worlds.Font, FontStyle.Italic);
+        _worlds.Items.Add(normal);
+
+        var list = Worlds.List(_dataPath.Text.Trim().Trim('"'));
+        foreach (var w in list)
+        {
+            var played = w.LastPlayed?.ToString("g") ?? "never";
+            _worlds.Items.Add(new ListViewItem(new[] { w.Title, w.System, played }) { Tag = w.Id });
+        }
+        _worlds.EndUpdate();
+
+        var select = _worlds.Items.Cast<ListViewItem>().FirstOrDefault(i => (string)i.Tag! == (keep ?? "")) ?? normal;
+        select.Selected = true;
+        select.Focused = true;
+        select.EnsureVisible();
+
+        if (list.Count == 0)
+            AppendLog("No Foundry worlds found in the data folder. Use \"New world...\" to make one in Foundry.");
+    }
+
+    /// <summary>The selected world's id, "" for normal start-up, or null if nothing is selected.</summary>
+    private string? SelectedWorldId() =>
+        _worlds.SelectedItems.Count > 0 ? (string?)_worlds.SelectedItems[0].Tag : null;
+
+    private async Task StartNewWorldAsync()
+    {
+        if (_state != State.Idle) return;
+        _worlds.Items[0].Selected = true;
+        _newWorldMode = true;
+        try { await StartAsync(); }
+        finally { _newWorldMode = false; }
+    }
+
     private static void AddRow(TableLayoutPanel grid, string label, Control field, Control? button)
     {
         var row = grid.RowCount++;
@@ -163,6 +259,7 @@ public sealed class MainForm : Form
         _settings.FoundryPath = _foundryPath.Text.Trim().Trim('"');
         _settings.DataPath = _dataPath.Text.Trim().Trim('"');
         _settings.Port = (int)_port.Value;
+        if (SelectedWorldId() is string world) _settings.LastWorld = world;
         _settings.Save();
     }
 
@@ -185,6 +282,7 @@ public sealed class MainForm : Form
             _dataPath.Text = dlg.SelectedPath;
             var port = FoundryLocator.ReadConfiguredPort(dlg.SelectedPath);
             if (port != null) _port.Value = port.Value;
+            RefreshWorlds();
         }
     }
 
@@ -208,6 +306,8 @@ public sealed class MainForm : Form
         try
         {
             var port = _settings.Port;
+            var worldId = SelectedWorldId();
+            if (string.IsNullOrEmpty(worldId)) worldId = null;
             var isExe = Path.GetExtension(_settings.FoundryPath).Equals(".exe", StringComparison.OrdinalIgnoreCase);
 
             // The desktop app ignores our port setting and uses its own options.json.
@@ -223,6 +323,9 @@ public sealed class MainForm : Form
             if (await FoundryServer.IsListeningAsync(port))
             {
                 AppendLog($"Something is already running on port {port}. Assuming it's Foundry and using it.");
+                if (worldId != null)
+                    AppendLog("Foundry was already open, so the app can't pick the world for you. " +
+                              "Launch it from Foundry's window, or close Foundry and click Start again.");
             }
             else
             {
@@ -234,8 +337,18 @@ public sealed class MainForm : Form
                     if (_state is State.Starting or State.Running)
                         StopAll($"Foundry closed (exit code {code}), so hosting stopped. Click Start to host again.");
                 });
-                _foundry.Start(_settings);
-                AppendLog("Launched " + _settings.FoundryPath);
+                if (worldId != null)
+                {
+                    _previousDefault = Worlds.ReadDefaultWorld(_settings.DataPath);
+                    _launchedWorld = worldId;
+                }
+                else if (Worlds.ReadDefaultWorld(_settings.DataPath) is string defaultWorld)
+                {
+                    AppendLog($"Note: Foundry is set to open the world \"{defaultWorld}\" by itself " +
+                              "(Setup > Configuration > Default World).");
+                }
+                _foundry.Start(_settings, worldId);
+                AppendLog("Launched " + _settings.FoundryPath + (worldId != null ? $" with world \"{worldId}\"" : ""));
 
                 SetStatus($"Waiting for Foundry to start on port {port}...");
                 if (!await FoundryServer.WaitForPortAsync(port, TimeSpan.FromMinutes(3), ct))
@@ -298,8 +411,13 @@ public sealed class MainForm : Form
             if (_url == null)
                 throw new InvalidOperationException("The tunnel connected but didn't report a link. See the log.");
 
+            var worldTip = _newWorldMode
+                ? "In Foundry's window, go to Game Worlds > Create World, then launch it before your players join. "
+                : _launchedWorld != null
+                    ? "Your world is opening in Foundry. "
+                    : "Launch your world in Foundry before they join. ";
             SetState(State.Running,
-                "You're live! Send this link to your players, and launch your world in Foundry before they join. " +
+                "You're live! Send this link to your players. " + worldTip +
                 "The link works until you click Stop or close this window. " +
                 "(If it doesn't load right away, wait ~30 seconds for it to spread.)");
             AppendLog("Tip: anyone with this link can reach Foundry. Make sure Foundry has an Administrator Password " +
@@ -330,6 +448,7 @@ public sealed class MainForm : Form
         if (_foundry?.LaunchedByUs == true) AppendLog("Closing Foundry...");
         _foundry?.Stop();
         _foundry = null;
+        RestoreDefaultWorld();
 
         _url = null;
         _link.Text = "";
@@ -349,10 +468,20 @@ public sealed class MainForm : Form
         _cts?.Cancel();
         _tunnel?.Stop();
         _foundry?.Stop();
+        RestoreDefaultWorld();
         base.OnFormClosing(e);
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /// <summary>Undo Foundry saving our --world choice as its default world.</summary>
+    private void RestoreDefaultWorld()
+    {
+        if (_launchedWorld == null) return;
+        Worlds.RestoreDefaultWorld(_settings.DataPath, _launchedWorld, _previousDefault);
+        _launchedWorld = null;
+        _previousDefault = null;
+    }
 
     private void SetState(State state, string status)
     {
@@ -372,6 +501,7 @@ public sealed class MainForm : Form
         };
         _startButton.Enabled = _state != State.Stopping;
         _settingsBox.Enabled = _state == State.Idle;
+        _worldBox.Enabled = _state == State.Idle;
         _copyButton.Enabled = _openButton.Enabled = _url != null;
     }
 
