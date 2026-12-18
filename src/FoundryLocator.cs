@@ -28,6 +28,27 @@ public static class FoundryLocator
     public static string DefaultDataPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoundryVTT");
 
+    /// <summary>
+    /// True if Foundry has an Administrator Password set. Foundry stores its hash in
+    /// {dataPath}\Config\admin.txt; without it, anyone with the link reaches the Setup screen.
+    /// Returns null if the data folder can't be found, so we don't warn on a guess.
+    /// </summary>
+    public static bool? HasAdminPassword(string? dataPath)
+    {
+        try
+        {
+            var root = string.IsNullOrWhiteSpace(dataPath) ? DefaultDataPath : dataPath;
+            var config = Path.Combine(root, "Config");
+            if (!Directory.Exists(config)) return null;
+            var admin = Path.Combine(config, "admin.txt");
+            return File.Exists(admin) && new FileInfo(admin).Length > 0;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>Reads "port" from {dataPath}\Config\options.json, if present.</summary>
     public static int? ReadConfiguredPort(string? dataPath)
     {

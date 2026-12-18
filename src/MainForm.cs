@@ -245,12 +245,31 @@ public sealed class MainForm : Form
                 AppendLog($"Foundry is up on port {port}.");
             }
 
-            // 2. cloudflared
+            // 2. Safety check: without an Administrator Password, the public link opens Foundry's
+            // Setup screen, where anyone could create, change or delete worlds.
+            ct.ThrowIfCancellationRequested();
+            if (FoundryLocator.HasAdminPassword(_settings.DataPath) == false)
+            {
+                AppendLog("WARNING: Foundry has no Administrator Password set.");
+                var answer = MessageBox.Show(this,
+                    "Foundry doesn't have an Administrator Password.\n\n" +
+                    "Anyone with your link could open Foundry's Setup screen and create, change or delete your worlds.\n\n" +
+                    "To fix it: in Foundry, go to Setup > Configuration, set an Administrator Password, and save.\n\n" +
+                    "Go live anyway?",
+                    "No Administrator Password", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                if (answer != DialogResult.Yes)
+                {
+                    StopAll("Not started. Set an Administrator Password in Foundry (Setup > Configuration), then click Start again.");
+                    return;
+                }
+            }
+
+            // 3. cloudflared
             ct.ThrowIfCancellationRequested();
             SetStatus("Getting the tunnel ready...");
             await Cloudflared.EnsureDownloadedAsync(line => Ui(() => AppendLog(line)), ct);
 
-            // 3. Tunnel. Re-check: some steps above return without awaiting the token, and a
+            // 4. Tunnel. Re-check: some steps above return without awaiting the token, and a
             // Stop clicked in that window must not leave an orphaned cloudflared running.
             ct.ThrowIfCancellationRequested();
             SetStatus("Opening the tunnel...");
@@ -280,7 +299,8 @@ public sealed class MainForm : Form
                 throw new InvalidOperationException("The tunnel connected but didn't report a link. See the log.");
 
             SetState(State.Running,
-                "You're live! Send this link to your players. It works until you click Stop or close this window. " +
+                "You're live! Send this link to your players, and launch your world in Foundry before they join. " +
+                "The link works until you click Stop or close this window. " +
                 "(If it doesn't load right away, wait ~30 seconds for it to spread.)");
             AppendLog("Tip: anyone with this link can reach Foundry. Make sure Foundry has an Administrator Password " +
                       "(Setup > Configuration) and your players' user accounts have passwords.");
