@@ -11,6 +11,7 @@ public sealed class MainForm : Form
     private CancellationTokenSource? _cts;
     private FoundryServer? _foundry;
     private Cloudflared? _tunnel;
+    private OriginFixProxy? _proxy;
     private string? _url;
     private string? _launchedWorld;     // world we passed to Foundry with --world
     private string? _previousDefault;   // Foundry's own default world before that
@@ -419,6 +420,14 @@ public sealed class MainForm : Form
             // Stop clicked in that window must not leave an orphaned cloudflared running.
             ct.ThrowIfCancellationRequested();
             SetStatus("Opening the tunnel...");
+
+            // Local proxy so Foundry accepts players' https connections (see OriginFixProxy).
+            _proxy = new OriginFixProxy();
+            _proxy.Log += line => Ui(() => AppendLog("[proxy] " + line));
+            await _proxy.StartAsync(port, ct);
+            AppendLog($"Local proxy on port {_proxy.Port} -> Foundry on port {port}.");
+            ct.ThrowIfCancellationRequested();
+
             var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _tunnel = new Cloudflared();
             _tunnel.Log += line => Ui(() => AppendLog("[tunnel] " + line));
@@ -435,7 +444,7 @@ public sealed class MainForm : Form
                 if (_state == State.Running)
                     StopAll($"The tunnel stopped unexpectedly (code {code}). Click Start to get a new link.");
             });
-            _tunnel.Start(port);
+            _tunnel.Start(_proxy.Port);
 
             var finished = await Task.WhenAny(connected.Task, Task.Delay(TimeSpan.FromSeconds(90), ct));
             if (finished != connected.Task)
@@ -477,6 +486,8 @@ public sealed class MainForm : Form
 
         _tunnel?.Stop();
         _tunnel = null;
+        _proxy?.Stop();
+        _proxy = null;
 
         if (_foundry?.LaunchedByUs == true) AppendLog("Closing Foundry...");
         _foundry?.Stop();
@@ -500,6 +511,7 @@ public sealed class MainForm : Form
         }
         _cts?.Cancel();
         _tunnel?.Stop();
+        _proxy?.Stop();
         _foundry?.Stop();
         RestoreDefaultWorld();
         base.OnFormClosing(e);
