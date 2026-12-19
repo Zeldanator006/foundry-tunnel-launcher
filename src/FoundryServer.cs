@@ -29,6 +29,40 @@ public sealed class FoundryServer : IDisposable
         }
     }
 
+    /// <summary>
+    /// Waits until Foundry's /api/status reports the given world as running.
+    /// Returns false on timeout (e.g. the world id isn't valid), so the caller can warn and carry on.
+    /// </summary>
+    public static async Task<bool> WaitForWorldAsync(int port, string worldId, TimeSpan timeout, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var json = await http.GetStringAsync($"http://127.0.0.1:{port}/api/status", ct);
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var r = doc.RootElement;
+                if (r.TryGetProperty("active", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.True &&
+                    r.TryGetProperty("world", out var w) && w.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    w.GetString() == worldId)
+                    return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Not ready yet.
+            }
+            await Task.Delay(1000, ct);
+        }
+        return false;
+    }
+
     public static async Task<bool> WaitForPortAsync(int port, TimeSpan timeout, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -45,12 +79,16 @@ public sealed class FoundryServer : IDisposable
     /// Launches Foundry. Accepts either the desktop app (.exe) or the Node entry point
     /// (resources\app\main.js / main.mjs), which is run with "node" from PATH.
     /// </summary>
-    public void Start(Settings settings)
+    /// <param name="worldId">World to open straight away (Foundry's --world flag), or null for the normal Setup screen.</param>
+    public void Start(Settings settings, string? worldId = null)
     {
         var path = settings.FoundryPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             throw new InvalidOperationException(
                 "Foundry VTT wasn't found. Click \"Settings\" and pick \"Foundry Virtual Tabletop.exe\".");
+
+        // Foundry only understands the "--name=value" form.
+        var worldArg = string.IsNullOrWhiteSpace(worldId) ? "" : $" \"--world={worldId}\"";
 
         ProcessStartInfo psi;
         var ext = Path.GetExtension(path).ToLowerInvariant();
@@ -61,6 +99,7 @@ public sealed class FoundryServer : IDisposable
             var args = $"\"{path}\" --port={settings.Port}";
             if (!string.IsNullOrWhiteSpace(settings.DataPath))
                 args += $" --dataPath=\"{settings.DataPath.TrimEnd('\\')}\"";
+            args += worldArg;
 
             psi = new ProcessStartInfo("node", args)
             {
@@ -74,7 +113,7 @@ public sealed class FoundryServer : IDisposable
         else
         {
             // Desktop app: it opens its own window and reads the port from its options.json.
-            psi = new ProcessStartInfo(path)
+            psi = new ProcessStartInfo(path, worldArg.Trim())
             {
                 UseShellExecute = false,
                 WorkingDirectory = Path.GetDirectoryName(path)!,

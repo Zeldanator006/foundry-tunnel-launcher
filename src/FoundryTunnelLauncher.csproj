@@ -7,10 +7,11 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>FoundryTunnelLauncher</AssemblyName>
+    <AssemblyName>TavernDoor</AssemblyName>
     <RootNamespace>FoundryTunnelLauncher</RootNamespace>
     <Version>1.0.0</Version>
-    <Product>Foundry Tunnel Launcher</Product>
+    <Product>Tavern Door</Product>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
 
     <!-- Publish as one self-contained .exe: players' DM doesn't need .NET installed. -->
@@ -21,5 +22,11 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Local proxy between cloudflared and Foundry (see OriginFixProxy.cs). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Yarp.ReverseProxy" Version="2.3.0" />
+  </ItemGroup>
 
 </Project>
