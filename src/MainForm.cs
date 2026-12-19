@@ -465,6 +465,9 @@ public sealed class MainForm : Form
             AppendLog("Tip: anyone with this link can reach Foundry. Make sure Foundry has an Administrator Password " +
                       "(Setup > Configuration) and your players' user accounts have passwords.");
             CopyLink();
+
+            // If we're using a Foundry we didn't start, we get no exit event for it: watch its port instead.
+            if (_foundry == null) _ = WatchExternalFoundryAsync(port, ct);
         }
         catch (OperationCanceledException)
         {
@@ -475,6 +478,28 @@ public sealed class MainForm : Form
             if (ct.IsCancellationRequested) return; // already stopped by the user
             AppendLog("ERROR: " + ex.Message);
             StopAll("Couldn't start: " + ex.Message);
+        }
+    }
+
+    private async Task WatchExternalFoundryAsync(int port, CancellationToken ct)
+    {
+        try
+        {
+            var misses = 0;
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                misses = await FoundryServer.IsListeningAsync(port) ? 0 : misses + 1;
+                if (misses >= 3 && _state == State.Running)
+                {
+                    StopAll("Foundry closed, so hosting stopped. Click Start to host again.");
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped.
         }
     }
 
